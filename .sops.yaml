@@ -1,0 +1,6 @@
+# SOPS creation rules — which age recipient(s) encrypt which files.
+# Only the PUBLIC recipient lives here (safe to commit). The matching private key
+# is at ~/.config/sops/age/keys.txt (outside the repo, never committed).
+creation_rules:
+  - path_regex: \.secrets\.env\.json$
+    age: age1cacflzw4dvus8nc3zwakccgdmlmaf4d6hufkslqy6krclxxyasfqrhvald

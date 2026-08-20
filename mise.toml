@@ -1,0 +1,184 @@
+min_version = { hard = '2026.7.5' }
+
+# Define the runtime tools for this project
+[tools]
+node = '24.18.0' # Locks the local Node.js environment version
+pnpm = '11.9.0'
+bun = '1.3.14'
+sops = 'latest'   # decrypt .secrets.env.json (encryption-time tool; mise uses built-in rops to decrypt)
+hk = 'latest'     # git hook manager (jdx sister-project to mise); owns pre-commit/commit-msg — see docs/decisions/0002
+
+[settings]
+experimental = true
+task.output = 'prefix'
+# Where mise's built-in SOPS decryptor finds the age private key. This MUST be a
+# setting (not an [env] var): mise needs the key path BEFORE it resolves [env] to
+# decrypt _.file below. Path is outside the repo; the key is never committed.
+sops.age_key_file = '/home/daryl/.config/sops/age/keys.txt'
+ 
+# Define environment variables (Optionally hooks into local .env files)
+[env]
+NEXT_PUBLIC_APP_ENV = 'development'
+SOPS_AGE_KEY_FILE = '/home/daryl/.config/sops/age/keys.txt'
+XDG_CONFIG_HOME = '{{env.HOME}}/.config'
+NODE_ENV = 'development'
+MISE_VERBOSE = 0
+# Wrap hk hook invocations with `mise x` so tools (bun, eslint, gitleaks, …)
+# resolve on PATH even in a shell that hasn't activated mise. See docs/decisions/0002.
+HK_MISE = '1'
+# Load secrets from the SOPS-encrypted JSON. mise detects the `sops` metadata
+# in the file and decrypts it with its built-in decryptor, using the age key
+# from the sops.age_key_file setting above. Each top-level key (GROQ_API_KEY,
+# OPENAI_API_KEY, HF_TOKEN, and the MCP keys REF_API_KEY/PERPLEXITY_API_KEY/
+# BRAVE_API_KEY) becomes an env var; redact keeps them out of mise's task/log
+# output (note: `mise env` still prints values, since it must set the shell).
+# The MCP keys are consumed via ${VAR} expansion in .mcp.json, so launch
+# `claude`/your editor from this (mise-activated) directory for them to resolve.
+_.file = { path = '.secrets.env.json', redact = true }
+_.path = [
+  '{{vars.deploy_bin_path}}',
+  '{{vars.bin_path}}',
+  '{{vars.scripts_path}}',
+]
+# Default this project directory's active GitHub identity to darylwalsh (owner
+# of darylwalsh/mbb-psalm). References the darylwalsh tokens already loaded from
+# .secrets.env.json above — no secret literals here. `ghswitch dm|dw|dw2` still
+# repoints the token per-shell on top of this default.
+
+GITHUB_TOKEN = '{{env.GITHUB_TOKEN_DW}}'
+GITHUB_PAT = '{{env.GITHUB_PAT_DW}}'
+
+# Paths that helper scripts read at runtime. mise templates the `run` string and
+# [env] values, but NOT the body of a script it shells out to — so a `{{vars.*}}`
+# written inside a .sh stays literal. Export the ones scripts need as real env vars.
+# ({{config_root}} is likewise available to scripts as $MISE_PROJECT_ROOT.)
+deploy_bin_path = '{{vars.deploy_bin_path}}'
+dl_path = '{{vars.dl_path}}'
+fish_config = '{{vars.fish_config}}'
+
+[vars]
+bash_personal = '{{env.HOME}}/.bashrc-personal'
+build_path = '{{config_root}}/mise-local-dirs/build'
+aur_review_dir = '{{config_root}}/build/aur'
+# store compiled binaries/appimages directory
+bin_path = '{{config_root}}/mise-dirs/bin'
+deploy_bin_path = '{{env.HOME}}/bin'
+key_path = '{{config_root}}/mise-dirs/keys'
+static_path = '{{config_root}}/mise-dirs/static'
+# clone git repos directory
+dl_path = '{{config_root}}/mise-local-dirs/dls'
+fish_home = '{{env.XDG_CONFIG_HOME}}/fish'
+fish_config = '{{vars.fish_home}}/config.fish'
+scripts_path = '{{config_root}}/mise-dirs/scripts'
+
+[shell_alias]
+# this directory only aliases
+clr = 'clear'
+lsl = 'ls -la'
+lsa = 'ls -A'
+gs = 'git status'
+gc = 'git commit'
+gcl = 'git clone'
+ml = 'monolith'
+proj = 'cd {{config_root}}'
+# node_version = 'echo {{exec(command='node --version')}}'
+src = 'cd {{config_root}}/src'
+tests = 'cd {{config_root}}/tests'
+docs = 'cd {{config_root}}/docs'
+
+[hooks]
+# Auto-install/refresh the hk git hooks whenever `mise install` runs.
+# Replaces husky's `prepare` script; fresh clones self-wire. See docs/decisions/0002.
+postinstall = 'hk install --mise'
+
+# Standalone script tasks live under mise-tasks/ as native 'file tasks' (mise discovers
+# executables there and derives the task name from the path: mise-tasks/podman/verify.sh
+# → `podman:verify`). Setting `includes` REPLACES the default discovery dirs, so list
+# every dir we use here. See docs/decisions/0007 and https://mise.jdx.dev/tasks/file-tasks.html
+# [task_config]
+# includes = ['mise-tasks', 'tasks/*.toml']
+
+# central repository tasks for local development workflows
+[tasks.dev]
+description = 'Start the Next.js development server'
+run = 'pnpm run dev'
+
+[tasks.build]
+description = 'Build the Next.js production bundle'
+run = 'pnpm run build'
+
+[tasks.start]
+description = 'Run the built production server locally'
+run = 'pnpm run start'
+# depends_on = ['build'] # Guarantees a build executes before starting
+
+[tasks.lint]
+description = 'Run ESLint to check for code issues'
+run = 'pnpm run lint'
+
+[tasks.clean]
+description = 'Wipe build caches and dependencies'
+run = 'rm -rf .next node_modules'
+
+[tasks.'hk:install']
+description = 'Install hk git hooks'
+run = 'hk install --mise'
+
+# ── Dev-workflow tasks (commit chain, linting, guardrails) — see docs/decisions/0001-0002 ──
+
+[tasks.'dev:commit']
+alias = 'commit'
+description = 'Guided Conventional Commit'
+# czg is an interactive Inquirer TUI; it needs a real TTY to enter raw mode.
+# Without `raw`, mise reads task stdio line-by-line and the prompt fails to render.
+raw = true
+run = 'bunx czg'
+
+[tasks.'dev:lint']
+alias = 'lint'
+description = 'Lint repo'
+run = 'bunx eslint .'
+
+[tasks.'dev:format']
+alias = 'format'
+description = 'Check formatting'
+run = 'bunx prettier --check .'
+
+[tasks.'dev:test']
+alias = 'test'
+description = 'Run tests when present'
+run = '''
+if git ls-files | grep -qE '\.(test|spec)\.(js|ts|jsx|tsx)$'; then
+  bun test
+else
+  echo 'no test files in repo yet — skipping bun test'
+fi
+'''
+
+[tasks.'dev:verify']
+alias = 'verify'
+description = 'Run repo verification checks'
+run = [
+  { tasks = ['dev:lint', 'dev:format', 'guard:sops'] },
+  { task = 'dev:test' },
+]
+
+[tasks.'guard:sops']
+description = 'Block plaintext .secrets.env.json'
+run = '''
+if git diff --cached --name-only | grep -q '^\.secrets\.env\.json$' && ! grep -q ''sops':' .secrets.env.json; then
+  echo 'ERROR: .secrets.env.json is NOT encrypted. Run: mise run secrets:encrypt'
+  exit 1
+fi
+'''
+
+[tasks.'secrets:encrypt']
+alias = 'sops-encrypt'
+description = 'Encrypt .secrets.env.json'
+run = 'sops encrypt --in-place .secrets.env.json'
+
+[tasks.'secrets:decrypt']
+alias = 'sops-decrypt'
+description = 'Decrypt .secrets.env.json'
+confirm = { message = 'Decrypt secrets in-place?', default = 'no' }
+run = 'sops decrypt --in-place .secrets.env.json'

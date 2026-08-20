@@ -1,0 +1,48 @@
+amends "package://github.com/jdx/hk/releases/download/v1.49.0/hk@1.49.0#/Config.pkl"
+
+// File linters — also used by `hk fix` / `hk check` (and `mise run lint`).
+// ESLint v10 flat config lints TS/JS *and* TOML (the reason ESLint is kept over
+// Biome here). See docs/decisions/0001.
+local linters = new Mapping<String, Step> {
+    ["eslint"] {
+        glob = List("*.ts", "*.tsx", "*.js", "*.mjs", "*.toml")
+        // bunx: eslint lives in node_modules/.bin, not on the mise-managed PATH.
+        check = "bunx eslint {{files}}"
+        fix = "bunx eslint --fix {{files}}"
+    }
+}
+
+hooks {
+    ["pre-commit"] {
+        fix = true
+        stash = "git"
+        steps {
+            // Security guardrails first — re-activates what was dormant. See docs/decisions/0002.
+            ["gitleaks"] {
+                check = "gitleaks git --staged --redact"
+            }
+            ["sops"] {
+                check = "mise run guard:sops"
+            }
+            ...linters
+            ["test"] {
+                check = "mise run test"
+            }
+        }
+    }
+    ["commit-msg"] {
+        steps {
+            ["commitlint"] {
+                check = "bunx commitlint --edit {{commit_msg_file}}"
+            }
+        }
+    }
+    // `hk fix` / `hk check` run just the file linters (no guards/tests).
+    ["fix"] {
+        fix = true
+        steps = linters
+    }
+    ["check"] {
+        steps = linters
+    }
+}
